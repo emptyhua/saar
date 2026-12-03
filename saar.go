@@ -2,6 +2,7 @@ package saar
 
 import (
 	"fmt"
+	"io/fs"
 )
 
 type Header struct {
@@ -10,6 +11,9 @@ type Header struct {
 	Offset int64
 	Size   int64
 	Extra  interface{}
+	// Mode stores permission bits (0777). Nil means no permissions were recorded.
+	// A pointer distinguishes legacy archives from an explicit mode of 0000.
+	Mode *fs.FileMode `json:",omitempty"`
 }
 
 var ErrNotExist = fmt.Errorf("saar:file not exist")

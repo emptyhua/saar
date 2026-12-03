@@ -1,11 +1,14 @@
 package saar
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"sort"
+	"strings"
 )
 
 type ProgressFunc func(p1 string, p2 string, err error)
@@ -27,7 +30,12 @@ func CreateArchive(progFunc ProgressFunc, dst string, srcs ...string) (rterr err
 	}()
 
 	af := func(p string, rp string, isDir bool) error {
-		hdr := Header{Path: rp, IsDir: isDir}
+		info, err := os.Stat(p)
+		if err != nil {
+			return err
+		}
+		mode := info.Mode().Perm()
+		hdr := Header{Path: rp, IsDir: isDir, Mode: &mode}
 
 		if err := dstAr.WriteHeader(hdr); err != nil {
 			return err
@@ -113,18 +121,22 @@ func ExtractArchive(progFunc ProgressFunc, src string, dst string) error {
 		return err
 	}
 
-	xf := func(hdr Header, lp string) error {
+	var directories []Header
+	xf := func(hdr Header, lp string) (retErr error) {
 		if hdr.IsDir {
 			err := root.MkdirAll(lp, 0755)
 			if err != nil {
 				return err
+			}
+			if hdr.Mode != nil {
+				directories = append(directories, hdr)
 			}
 		} else {
 			lfp, err := root.Create(lp)
 			if err != nil {
 				return err
 			}
-			defer lfp.Close()
+			defer func() { retErr = errors.Join(retErr, lfp.Close()) }()
 
 			afp, err := srcAr.Open(hdr.Path)
 			if err != nil {
@@ -132,7 +144,12 @@ func ExtractArchive(progFunc ProgressFunc, src string, dst string) error {
 			}
 
 			_, err = io.Copy(lfp, afp)
-			return err
+			if err != nil {
+				return err
+			}
+			if hdr.Mode != nil {
+				return lfp.Chmod(hdr.Mode.Perm())
+			}
 		}
 
 		return nil
@@ -150,6 +167,23 @@ func ExtractArchive(progFunc ProgressFunc, src string, dst string) error {
 		}
 		if err != nil {
 			return err
+		}
+	}
+
+	// Apply directory permissions only after all children have been written.
+	// Deepest first also supports indexes whose directories are out of order.
+	sort.SliceStable(directories, func(i, j int) bool {
+		return strings.Count(filepath.Clean(filepath.FromSlash(directories[i].Path)), string(filepath.Separator)) >
+			strings.Count(filepath.Clean(filepath.FromSlash(directories[j].Path)), string(filepath.Separator))
+	})
+	for _, hdr := range directories {
+		dir, err := root.Open(filepath.FromSlash(hdr.Path))
+		if err != nil {
+			return fmt.Errorf("restore permissions %q: %w", hdr.Path, err)
+		}
+		err = errors.Join(dir.Chmod(hdr.Mode.Perm()), dir.Close())
+		if err != nil {
+			return fmt.Errorf("restore permissions %q: %w", hdr.Path, err)
 		}
 	}
 
