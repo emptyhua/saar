@@ -3,6 +3,7 @@ package saar
 import (
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"sync"
@@ -49,6 +50,9 @@ func (sw *Writer) WriteHeader(hdr Header) error {
 		return sw.err
 	}
 
+	if sw.hdr != nil && sw.hdr.Path == hdr.Path {
+		return fmt.Errorf("%w:%s", ErrExist, hdr.Path)
+	}
 	for _, oh := range sw.index {
 		if oh.Path == hdr.Path {
 			return fmt.Errorf("%w:%s", ErrExist, hdr.Path)
@@ -122,19 +126,15 @@ func (sw *Writer) Close() error {
 
 	sw.closed = true
 
-	if sw.err == nil {
+	err := sw.err
+	if err == nil {
 		sw.saveLastHeader()
-
-		if err := sw.writeIndex(); err != nil {
-			return err
-		}
+		err = sw.writeIndex()
 	}
 
 	if c, ok := sw.w.(io.Closer); ok {
-		if err := c.Close(); err != nil {
-			return err
-		}
+		err = errors.Join(err, c.Close())
 	}
 
-	return nil
+	return err
 }

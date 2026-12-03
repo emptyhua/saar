@@ -24,7 +24,7 @@ func main() {
 			fmt.Printf("add %s %s %v\n", p1, p2, err)
 		}
 
-		err = saar.CreateArchive(progFunc, os.Args[2], os.Args[2:]...)
+		err = saar.CreateArchive(progFunc, os.Args[2], os.Args[3:]...)
 	} else if os.Args[1] == "x" {
 		progFunc := func(p1 string, p2 string, err error) {
 			fmt.Printf("extract %s %s %v\n", p1, p2, err)

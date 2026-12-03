@@ -35,7 +35,10 @@ func (sr *Reader) ReadAt(p []byte, off int64) (n int, err error) {
 		return
 	}
 
-	n, err = sr.r.Read(p)
+	n, err = io.ReadFull(sr.r, p)
+	if err == io.ErrUnexpectedEOF {
+		err = io.EOF
+	}
 
 	return
 }
@@ -45,17 +48,22 @@ func (sr *Reader) initIndex() error {
 		return nil
 	}
 
-	if _, err := sr.r.Seek(-4, io.SeekEnd); err != nil {
+	indexEnd, err := sr.r.Seek(-4, io.SeekEnd)
+	if err != nil {
 		return fmt.Errorf("%w:seek to index size failed:%v", ErrMalformed, err)
 	}
 
 	tmp := make([]byte, 4)
 
-	if _, err := sr.r.Read(tmp); err != nil {
-		return err
+	if _, err := io.ReadFull(sr.r, tmp); err != nil {
+		return fmt.Errorf("%w:read index size failed:%v", ErrMalformed, err)
 	}
 
 	size := int64(binary.LittleEndian.Uint32(tmp))
+	if size > indexEnd {
+		return fmt.Errorf("%w:index exceeds archive", ErrMalformed)
+	}
+	dataEnd := indexEnd - size
 
 	if _, err := sr.r.Seek(-4-size, io.SeekEnd); err != nil {
 		return fmt.Errorf("%w:seek to index failed:%v", ErrMalformed, err)
@@ -69,6 +77,19 @@ func (sr *Reader) initIndex() error {
 	index := []*Header{}
 	if err := json.Unmarshal(bs, &index); err != nil {
 		return fmt.Errorf("%w:parse index failed:%v", ErrMalformed, err)
+	}
+	seen := make(map[string]bool, len(index))
+	for _, hdr := range index {
+		if hdr == nil || hdr.Offset < 0 || hdr.Size < 0 || hdr.Offset > dataEnd || hdr.Size > dataEnd-hdr.Offset {
+			return fmt.Errorf("%w:invalid entry bounds", ErrMalformed)
+		}
+		if seen[hdr.Path] {
+			return fmt.Errorf("%w:duplicate path %q", ErrMalformed, hdr.Path)
+		}
+		seen[hdr.Path] = true
+	}
+	if index == nil {
+		index = []*Header{}
 	}
 	sr.index = index
 

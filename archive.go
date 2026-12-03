@@ -66,11 +66,16 @@ func CreateArchive(progFunc ProgressFunc, dst string, srcs ...string) (rterr err
 			rp = filepath.ToSlash(rp)
 
 			if rp == "." {
-				return nil
+				if d.IsDir() {
+					return nil
+				}
+				rp = filepath.Base(src)
 			}
 
 			err = af(p, rp, d.IsDir())
-			progFunc(p, rp, err)
+			if progFunc != nil {
+				progFunc(p, rp, err)
+			}
 
 			return err
 		})
@@ -89,6 +94,12 @@ func ExtractArchive(progFunc ProgressFunc, src string, dst string) error {
 		return err
 	}
 
+	root, err := os.OpenRoot(dst)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+
 	srcFp, err := os.Open(src)
 	if err != nil {
 		return err
@@ -104,12 +115,12 @@ func ExtractArchive(progFunc ProgressFunc, src string, dst string) error {
 
 	xf := func(hdr Header, lp string) error {
 		if hdr.IsDir {
-			err := os.MkdirAll(lp, 0755)
+			err := root.MkdirAll(lp, 0755)
 			if err != nil {
 				return err
 			}
 		} else {
-			lfp, err := os.Create(lp)
+			lfp, err := root.Create(lp)
 			if err != nil {
 				return err
 			}
@@ -128,9 +139,15 @@ func ExtractArchive(progFunc ProgressFunc, src string, dst string) error {
 	}
 
 	for _, hdr := range hdrs {
+		name := filepath.FromSlash(hdr.Path)
+		if !filepath.IsLocal(name) {
+			return fmt.Errorf("%w:unsafe path %q", ErrMalformed, hdr.Path)
+		}
 		lp := filepath.Join(dst, filepath.FromSlash(hdr.Path))
-		err := xf(hdr, lp)
-		progFunc(hdr.Path, lp, err)
+		err := xf(hdr, name)
+		if progFunc != nil {
+			progFunc(hdr.Path, lp, err)
+		}
 		if err != nil {
 			return err
 		}
